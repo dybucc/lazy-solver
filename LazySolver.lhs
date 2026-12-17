@@ -177,10 +177,10 @@ a Bool on its codomain. The equivalent of this will be implemented as a
 PartialEq<impl AsRef<str>> trait definition on the Rust side of things.
 
 \begin{code}
-comparePath :: CompPath -> String -> Bool
+comparePath :: CompPath -> String -> Maybe Bool
 \end{code}
 
-On entry, the path with which the item is being compared requires first begin
+On entry, the path with which the item is being compared requires first being
 parsed into a path proper. ctest currently doesn't provide a public type for
 item paths, and specifying such type is outside the scope of the solver.
 
@@ -197,8 +197,8 @@ parsePath :: String -> Maybe (Path NameKind)
 \end{code}
 
 If parsing the input token stream fails, the resolution process should
-terminate. We shall leave to the Rust implementation whether this should be
-followed up with any further error reporting (e.g. panicking).
+terminate. We express this by lifting the codomain of function comparePath
+through the Maybe monad. Error handling is left to the Rust implementation.
 
 If parsing the input token stream succeeds, we shall define a two-step strategy
 to building an answer to the boolean equality query. The first step will consist
@@ -343,6 +343,65 @@ Following we outline the steps of the search strategy.
 
    1c. Halt. Yield all items of the module the search is currently found at.
        This includes both non-module and module items.
+
+The search would start at the crate root and be provided the path parsed off of
+the raw token stream received as the second argument of function comparePath. It
+would yield falsehood if the search fails.
+
+If the search succeds, the returned collection of items would be considered in
+turn. The only currently conceivable results of the search include a singleton
+collection containing the item whose path matches that of the input tokens.
+
+The ID of that item would be compared with the ID within the CompPath term, and
+the result of that comparison would be transitively returned by the comparePath
+function.
+
+At present, this scheme does not conceive of setting up skips for module items.
+This should be possible by modifying step (3.3a.1c) to yield the product of a
+module and a non-module item if no other segments remain in the input path.
+
+That duplicate result would have to, in turn, be accounted for in prior
+recursive invocations of the search strategy. Nevertheless, the idea is feasible
+and it can be implemented as a follow-up PR once initial work is done.
+
+Let us now discuss the Haskell implementation backing the whole of the above
+scheme. Firstly, function comparePath parses the input tokens, for which we
+already have function parsePath.
+
+Once the path is known to have been successfully parsed, it is fed into the
+search algorithm, alongside the crate root as initial module. This we may
+express through monadic bind, exploiting the fact the search yields a monad.
+
+The coproduct in the search algorithm's codomain will also be the Maybe monad.
+This coproduct fits the bill for the search algorithm's requirements and avoids
+introducing monad transformers. The search function may be specified as follows.
+
+\begin{code}
+type SearchRoot = Path NameKind
+
+type TargetItem = forall k. Path k
+
+search :: TargetItem -> SearchRoot -> Maybe [NonModule]
+\end{code}
+
+With the result of the search, the comparePath function should proceed to bind
+on the resulting collection to both fetch its first element and to compute the
+equality predicate against the ID within the CompPath term.
+
+This we ought do in one go through a functorial map because we need to produce a
+lifted Bool term rather than to make any one of the fallible operations
+considered above become a point of failure for the function.
+
+Recall the only point of failure for function comparePath is when parsing the
+input token stream into a path. Failure in finding an item in the crate root
+qualifies as yielding the False value constructor.
+
+\begin{code}
+comparePath p s = undefined
+\end{code}
+
+References
+==========
 
 [^1]: https://doc.rust-lang.org/nightly/reference/names/namespaces.html
 
