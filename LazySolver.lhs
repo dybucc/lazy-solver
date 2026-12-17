@@ -64,9 +64,9 @@ Currently, there is no Struct::path method upstream, but this is included in the
 PR. The test generator set up here would apply to the entire crate, so its skips
 would be used to filter out items from all modules.
 
-If the user wants to skip item foo::Foo but refers to it under the path that it
-uses in module bar, then the skip is rendered useless lest we resolve use
-declarations. The user-provided path does not refer to any parsed item.
+If the user intends on skipping item foo::Foo but refers to it under the path
+that it uses in module bar, then the skip is rendered useless lest we resolve
+use declarations. The user-provided path does not refer to any parsed item.
 
 The idea for the lazy solver is best illustrated by giving an overview of the
 filtering process, and of how we have chosen to proceed when handling multiple
@@ -205,20 +205,16 @@ to building an answer to the boolean equality query. The first step will consist
 of comparing the path in the CompPath term with the parsed path.
 
 If the paths match, then the result will be immediately reported back as the
-return value of the compPath function and the second step will be skipped. If
+return value of the comparePath function and the second step will be skipped. If
 the paths do not match, the second step of the procedure shall be considered.
 
 The second step will consist of a resolution process, where a search for the
-parsed path will be performed on the module tree. The steps the search is
-expected to follow are outlined further below.
-
-The specification for the search strategy expects two inputs: The module where
-the search is meant to start on, and the path that it is meant to attempt
-finding an item for in the module tree.
+parsed path will be performed on the module tree. The search strategy expects
+two inputs: The module where to start on, and the path to munch through.
 
 The search may succeed or fail. Success is reported as a non-empty collection of
-items. Failure is indicated by a corresponding injection in the coproduct that
-makes up the result.
+items. Failure carries with it no information beyond the indication itself.
+Following we outline the steps of the search strategy.
 
 1. Start the search at the input module.
 
@@ -340,8 +336,8 @@ makes up the result.
 
        Yield the renamed item.
 
-       If no item among the found items matches that of the left projection of
-       the rename product's, repeat from step (3.3a.1d).
+       If no item among the found items matches the identifier in the left
+       projection of the rename product, repeat from step (3.3a.1d).
 
    1c. Halt. Yield all items of the module the search is currently found at.
        This includes both non-module and module items.
