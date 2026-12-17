@@ -209,68 +209,144 @@ return value of the compPath function and the second step will be skipped. If
 the paths do not match, the second step of the procedure shall be considered.
 
 The second step will consist of a resolution process, where a search for the
-parsed path will be performed on the module tree. Following we provide a
-high-level overview the steps that the search is expected to perform.
+parsed path will be performed on the module tree. The steps the search is
+expected to follow are outlined further below.
 
-1. Start the search at the crate root.
+The specification for the search strategy expects two inputs: The module where
+the search is meant to start on, and the path that it is meant to attempt
+finding an item for in the module tree.
 
-2. If there remains some segment of the parsed path, extract the head segment.
+The search may succeed or fail. Success is reported as a non-empty collection of
+items. Failure is indicated by a corresponding injection in the coproduct that
+makes up the result.
 
-   If the parsed path contains no segment, halt and yield the current module in
+1. Start the search at the input module.
+
+2. If there remains some segment of the input path, extract the head segment.
+
+   If the input path contains no remaining segment, halt and yield the module in
    which the search is currently found at.
 
-3. Perform a lookup of the extracted head segment against the identifier of the
-   immediate descendants of the current module in which the search is found at.
+3. The kind of the extracted segment could match any one of the following:
 
-4. The result of the lookup may be one of:
+   a. A name. Corresponds with some lone identifier or keyword. Keywords in this
+      context include: crate, super and self.
 
-   a. A non-module item.
-   b. A module item.
-   c. Both a module item and a non-module item.
-   d. None of the above.
+   b. A rename. Corresponds with a product of identifiers. Both identifiers
+      refer to the same item. The identifier in the left projection corresponds
+      with the identifier of the item in the module the search is currently at.
 
-   For each of these cases, proceed as follows.
+      The identifier in the right projection is the name with which it is
+      imported into the module where the search that spawned this search is
+      currently found at.
 
-   1a. Halt. Yield the non-module item.
+   c. A glob pattern. Corresponds with the entire set of items within the module
+      the search is currently found at. This includes both non-module and module
+      items.
 
-   1b. Move the current module the search is currently found at into the found
-       module item. Discard the current head segment of the parsed path. Repeat
-       from step (2).
+   Proceed as follows for each of the above cases.
 
-   1c. If there remains some segment in the parsed path other than the latest
-       one extracted in step (2), proceed as in step (4.1b) with the found
-       module item.
+   1a. If the name corresponds with the crate keyword, move the search into the
+       crate root. Repeat from step (2) with the tail end of the input path that
+       remained after the latest head extracted in step (2).
 
-       If no segments remain in the parsed path after having extracting the
-       latest segment in step (2), proceed as in step (4.1a) with the found
-       non-module item.
+       If the name corresponds with the super keyword, move the search into the
+       parent module of the module the search is currently found at. If there is
+       no such module, halt and report failure.
 
-   1d. Start a new search at the current module the current search is found at.
+       If the name corresponds with the self keyword, repeat from step (2).
+       Discard the latest head segment of the input path extracted in step (2).
 
-       From here on out, steps (4.3d) and above are in the context of the newly
-       started search. Step (4.2d) is still in the context of the search started
-       in step (1).
+       If the name corresponds with an identifier, proceed to the next step.
 
-   2d. If there remains some use declaration in the list of use declarations of
-       the module the search is currently found at, extract the use declaration.
+   2a. Perform a lookup of the extracted head segment against the identifier of
+       the immediate descendants of the current module in which the search is
+       found at.
 
-       If there are no use declarations left in the list of use declarations of
-       the module the search is currently found at, halt. Report the paths do
-       not refer to the same item.
+       Immediate descendants are defined as the children of the module the
+       search is currently found at. This does not include any items from the
+       trees rooted at any one child module of such module.
 
-   3d. Extract the first segment of the extracted use declaration. Check the
-       kind of the extracted segment. This may be any one of the following:
+   3a. The result of the lookup may be any one of:
 
-       a. A keyword, including: crate, super or self.
-       b. An item identifier.
+       a. A non-module item.
+
+       b. A module item.
+
+       c. A product of a non-module and a module item. This can happen when
+          items fall into different kinds of namespaces, as described in the
+          Rust reference [^1].
+
+          An example are functions and modules. The former live entirely in the
+          value namespace, while the latter live in the type namespace. This is
+          not the case with, say structures and modules.
+
+       d. None of the above.
 
        Proceed as follows for each of the above cases.
 
-       1a. If the keyword matches the crate keyword, move the search into the
-           crate root.
+       1a. Halt. If there remains some segment in the input path other than the
+           latest extracted segment in step (2), report failure.
 
-           TODO: point out the differences between a search that uses a
-           "regular" path and one that uses the path in a use declaration.
+           If there are no segments left in the input path after the latest
+           extracted segment in step (2), yield the non-module item.
+
+       1b. Move the search into the found module item. Repeat from step (2) with
+           the tail end of the input path after discarding the extracted head
+           segment.
+
+       1c. If there remains some segment in the input path, proceed as in step
+           (3.3a.1b) with the found module item. Otherwise, proceed as in step
+           (3.3a.1a) with the found non-module item.
+
+       1d. If there remains some use declaration in the list of use declarations
+           of the module the search is currently found at, extract the use
+           declaration.
+
+           If there are no use declarations left in the list of use declarations
+           of the module the search is currently found at, halt. Report failure.
+
+       2d. Repeat from step (1). Use as input module the module the search is
+           currently found at. Use as input path the extracted use declaration's
+           path.
+
+       3d. If the result of the search started at step (3.3a.2d) succeeds in
+           finding some items, proceed to the next step. Otherwise, repeat from
+           step (3.3a.1d).
+
+       4d. If the resulting collection from step (3.3a.2d) contains some item
+           whose identifier matches that of the extracted segment of the input
+           path, proceed to the next step.
+
+           If the resulting collection from step (3.3a.2d) does not contain any
+           item whose identifier matches that of the extracted segment of the
+           input path, repeat from step (3.3a.1d).
+
+       5d. If the matched item is a module item, proceed as in step (3.3a.1b).
+           Otherwise, proceed as in step (3.3a.1a).
+
+   1b. Perform a lookup into the module the search is currently found at of the
+       identifier in the left projection of the rename product.
+
+   2b. If the lookup succeeds in finding some item, rename the item's path to
+       reflect the identifier in the right projection of the rename product.
+
+       If the lookup fails in finding some item, proceed as in step (3.3a.1d).
+       Follow the steps outlined there up to and including step (3.3a.3d).
+
+   3b. If the identifier of some item among the collection of found items
+       matches that of the left projection of the rename product, rename this
+       item to use the identifier in the right projection of the rename product.
+
+       Yield the renamed item.
+
+       If no item among the found items matches that of the left projection of
+       the rename product's, repeat from step (3.3a.1d).
+
+   1c. Halt. Yield all items of the module the search is currently found at.
+       This includes both non-module and module items.
+
+[^1]: https://doc.rust-lang.org/nightly/reference/names/namespaces.html
 
 Appendix A
 ==========
