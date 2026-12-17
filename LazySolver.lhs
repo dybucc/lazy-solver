@@ -189,8 +189,8 @@ functionality for building up a path off of a raw token stream. This is already
 provided by the syn dependency on the Rust side of things.
 
 In Haskell, we shall specify a function, parsePath, that will currently be
-stubbed out as our main focus is not to specify a path parser. A suitable
-definition is provided in Appendix A.
+stubbed out as our main focus is not to specify a path parser. A reference
+implementation is provided in Appendix A.
 
 \begin{code}
 parsePath :: String -> Maybe (Path NameKind)
@@ -228,13 +228,15 @@ Following we outline the steps of the search strategy.
    a. A name. Corresponds with some lone identifier or keyword. Keywords in this
       context include: crate, super and self.
 
-   b. A rename. Corresponds with a product of identifiers. Both identifiers
-      refer to the same item. The identifier in the left projection corresponds
-      with the identifier of the item in the module the search is currently at.
+   b. A rename. Corresponds with a product of identifiers. The identifier in the
+      left projection corresponds with the identifier of the item in the module
+      the search is currently found at.
 
       The identifier in the right projection is the name with which it is
       imported into the module where the search that spawned this search is
       currently found at.
+
+      Both identifiers refer to the same item.
 
    c. A glob pattern. Corresponds with the entire set of items within the module
       the search is currently found at. This includes both non-module and module
