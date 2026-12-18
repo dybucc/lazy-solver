@@ -101,7 +101,7 @@ data Path (k :: PathKind) where
   Name      :: Ident -> Path NameKind
   Rename    :: Ident -> Ident -> Path RenameKind
   Glob      :: Path GlobKind
-  Inductive :: Ident -> Path NameKind -> Path InductiveKind
+  Inductive :: Ident -> Path k -> Path k
 deriving instance Show (Path k)
 deriving instance Eq (Path k)
 
