@@ -105,22 +105,37 @@ data Path (k :: PathKind) where
 deriving instance Show (Path k)
 deriving instance Eq (Path k)
 
-data Use where Use :: forall k. {usePath :: Path k} -> Use
-deriving instance Show Use
+type NameEliminator a        = Ident -> a
+type RenameEliminator a      = Ident -> Ident -> a
+type GlobEliminator a        = a
+type InductiveEliminator k a = Ident -> Path k -> a
 
-instance Eq Use where
-  Use {usePath = Name _}        == Use {usePath = Name _}        = True
-  Use {usePath = Rename _ _}    == Use {usePath = Rename _ _}    = True
-  Use {usePath = Glob}          == Use {usePath = Glob}          = True
-  Use {usePath = Inductive _ _} == Use {usePath = Inductive _ _} = True
-  _                             == _                             = False
+path
+  :: forall k a. NameEliminator a
+  -> RenameEliminator a
+  -> GlobEliminator a
+  -> InductiveEliminator k a
+  -> Path k
+  -> a
+path f _ _ _ (Name n)        = f n
+path _ f _ _ (Rename s d)    = f s d
+path _ _ f _ Glob            = f
+path _ _ _ f (Inductive h t) = f h t
+
+unconsPath :: forall k. Path k -> Maybe (Ident, Path k)
+unconsPath p
+  = path (const Nothing) (const . const Nothing) Nothing ((pure .) . (,)) p
+
+data Use where
+  UseName      :: Path NameKind -> Use
+  UseRename    :: Path RenameKind -> Use
+  UseGlob      :: Path GlobKind -> Use
+  UseInductive :: Path InductiveKind -> Use
+  deriving (Show)
 
 data Items where
-  Items :: { nonModules :: [NonModule]
-           , modules :: [Module]
-           , uses :: [Use]
-           } -> Items
-  deriving (Show, Eq)
+  Items :: {items :: [PolyItem], uses  :: [Use]} -> Items
+  deriving (Show)
 \end{code}
 
 We use the same type for both "regular" paths and those of use declarations. The
@@ -146,16 +161,27 @@ care of differentiating between non-module and module items.
 \begin{code}
 type ID = Integer
 
-data NonModule where
-  NonModule :: {itemId :: ID, itemPath :: Path NameKind} -> NonModule
+data PolyItem where
+  NonModuleItem :: NonModule -> PolyItem
+  ModuleItem    :: Module -> PolyItem
   deriving (Show, Eq)
 
+data NonModule where
+  NonModule :: {itemID :: ID, itemPath :: Path NameKind} -> NonModule
+  deriving (Show)
+
+instance Eq NonModule where
+  a == b = itemID a == itemID b
+
 data Module where
-  Module :: { moduleId :: ID
-            , modulePath :: Path NameKind
+  Module :: { moduleID    :: ID
+            , modulePath  :: Path NameKind
             , moduleItems :: Items
             } -> Module
-  deriving (Show, Eq)
+  deriving (Show)
+
+instance Eq Module where
+  a == b = moduleID a == moduleID b
 \end{code}
 
 That should do it for the initial set of types. Next up we should consider the
@@ -172,8 +198,8 @@ come in especially handy in the Rust implementation.)
 
 \begin{code}
 data CompPath where
-  CompPath :: {id :: ID, path :: Path NameKind, tree :: Items} -> CompPath
-  deriving (Show, Eq)
+  CompPath :: {id :: ID, compPath :: Path NameKind, tree :: Items} -> CompPath
+  deriving (Show)
 \end{code}
 
 Function comparePath will have the CompPath type and a string on its domain, and
