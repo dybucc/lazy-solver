@@ -11,7 +11,7 @@ The original solver was geared towards eager resolution of the entire module
 tree, which is why we attempted resolution as soon as parsing was done. But the
 purpose of resolving use declarations is not that of building up a module tree.
 
-The only use that ctest has for resolving use declarations is to allow smarter
+The usecase that ctest has for resolving use declarations is to allow smarter
 comparison of an item's path with another item's path. Suppose some item Foo
 lives under module foo, but is also imported into module bar.
 
@@ -20,9 +20,9 @@ lives under module foo, but is also imported into module bar.
   }
 
   pub mod bar {
-    use super::foo::*;
+    pub use super::foo::*;
 
-    const BAR: Foo = Foo;
+    pub const BAR: Foo = Foo;
   }
 
 Within module bar, we have no item Foo. In other words, we need to check whether
@@ -34,28 +34,28 @@ cycles will be found, and the resolution process can be intuited total. On the
 other hand, consider a case such as the following.
 
   pub mod foo {
-    use super::*;
+    pub use super::*;
 
     pub struct Foo;
   }
 
   pub mod bar {
-    use super::foo::*;
+    pub use super::foo::*;
 
-    const BAR: foo::foo::foo::Foo = Foo;
+    pub const BAR: foo::foo::foo::Foo = Foo;
   }
 
 The path for the type of item BAR is accepted by rustc because module foo
 imports itself cyclically from the use declaration that imports all items of the
 parent module. This is but one of a number of problems resolution is faced with.
 
-Allow us to narrow this down to the minimal usecase that ctest has. Our goal is
-to compare the paths of two items, and ensure that if one of those paths is not
-equal but refers to the same item imported in another module, it passes muster.
+But ctest specifically needs to to compare the paths of two items, and ensure
+that if one of those paths is not equal but refers to the same item imported in
+another module, the comparison is as if the paths referred to the same item.
 
 More concretely, this applies when setting up a skip for items through the
 TestGenerator type that ctest provides to configure test generation. Consider
-the following example skip, following from the above example.
+the below example skip, following from the above example.
 
   let mut t = TestGenerator::new();
   t.skip_struct(|s| s.path() == "bar::Foo");
@@ -68,13 +68,21 @@ If the user intends on skipping item foo::Foo but refers to it under the path
 that it uses in module bar, then the skip is rendered useless lest we resolve
 use declarations. The user-provided path does not refer to any parsed item.
 
-The idea for the lazy solver is best illustrated by giving an overview of the
-filtering process, and of how we have chosen to proceed when handling multiple
-modules. We shall start by explaining the latter.
+(Yes, it could be that users intend on skipping an item in only one module and
+not in another module where it is also imported. Test-wise, this usecase makes
+no sense. The way an item is tested across modules remains exactly the same.)
 
-The strategy follows that a module will have its own set of tests generated on
-standalone C and Rust files. There is only one TestGenerator instance, though,
-and that is used to set up skips for all items across modules.
+Let us first briefly explain the way we generate tests for multiple modules.
+After parsing, the module tree is immutable and keeps only the items that were
+declared in a given module. Tests are thus only generated for "syntactic" items.
+
+For each parsed module, both a C and a Rust test file are generated. Use
+declarations are not taken into account until skips are set up through a
+TestGenerator object.
+
+When a skip is set up, we delegate the decision of filtering to whether the
+predicate itself yields truth or falsehood. The solver is used to aid in using
+item paths that differ from those used for the item in its declaration.
 
 Let us first write out a minimal set of equivalent types in Haskell for the ones
 that already exist on the Rust side of things.
@@ -115,21 +123,13 @@ data Items where
   deriving (Show, Eq)
 \end{code}
 
-We exploit data at the kind level in Haskell to use the same type for both
-"regular" paths and paths used in use declarations. The type proper forms an
-indexed type family, and the former usecase provides the index of names.
-
-Notably, the Use type also uses some more type-foo to allow the list of use
-declarations to be "dynamic". This is achieved by using an existentially
-quantified index for the Path type that the Use type is a wrapper for.
-
-Lastly, the above definitions also provide an Eq instance for the Use type that
-makes no effort to differentiate between wholly different use declarations
-beyond the existentially quantified kind of the Path type they contain.
+We use the same type for both "regular" paths and those of use declarations. The
+former reduce to the latter through the name variant. This we express through an
+indexed type family encoded as the Path GADT.
 
 The types for items we will specify now. The goal of the lazy solver is to
 compute the set of items that exist under some module. Among these items, we can
-state most items could be viewed as containing some table of information.
+state most of them could be viewed as containing some table of information.
 
 For most items, this table includes their paths, their unique ordinal
 identifiers and some other anciliary data specific to an item's kind, like the
@@ -166,6 +166,10 @@ Instead, a pair of a type and function, CompPath and comparePath, shall be
 considered for this purpose. Type CompPath will contain both an item's unique
 ordinal identifier and its path, as well as a copy of the entire module tree.
 
+(TODO: possibly avoid including the entire module tree in each CompPath term by
+having the search function be partially applied with the module tree. This may
+come in especially handy in the Rust implementation.)
+
 \begin{code}
 data CompPath where
   CompPath :: {id :: ID, path :: Path NameKind, tree :: Items} -> CompPath
@@ -188,9 +192,9 @@ We shall thus consider a Rust path parser that will provide the necessary
 functionality for building up a path off of a raw token stream. This is already
 provided by the syn dependency on the Rust side of things.
 
-In Haskell, we shall specify a function, parsePath, that will currently be
-stubbed out as our main focus is not to specify a path parser. A reference
-implementation is provided in Appendix A.
+A function, parsePath, will perform such parsing. It will accept non-empty
+strings that could be interpreted as being paths consisting of at least 1
+segment. An implementation is provided in Appendix A.
 
 \begin{code}
 parsePath :: String -> Maybe (Path NameKind)
@@ -213,8 +217,8 @@ parsed path will be performed on the module tree. The search strategy expects
 two inputs: The module where to start on, and the path to munch through.
 
 The search may succeed or fail. Success is reported as a non-empty collection of
-items. Failure carries with it no information beyond the indication itself.
-Following we outline the steps of the search strategy.
+items. Failure carries with it no anciliary information. Following we outline
+the steps of the search strategy. The steps are given in absolute form.
 
 1. Start the search at the input module.
 
@@ -245,25 +249,24 @@ Following we outline the steps of the search strategy.
    Proceed as follows for each of the above cases.
 
    1a. If the name corresponds with the crate keyword, move the search into the
-       crate root. Repeat from step (2) with the tail end of the input path that
-       remained after the latest head extracted in step (2).
+       crate root. Repeat from step (2). Discard the latest extracted head
+       segment of the input path.
 
        If the name corresponds with the super keyword, move the search into the
        parent module of the module the search is currently found at. If there is
        no such module, halt and report failure.
 
        If the name corresponds with the self keyword, repeat from step (2).
-       Discard the latest head segment of the input path extracted in step (2).
+       Discard the latest extracted head segment of the input path.
 
        If the name corresponds with an identifier, proceed to the next step.
 
-   2a. Perform a lookup of the extracted head segment against the identifier of
-       the immediate descendants of the current module in which the search is
-       found at.
+   2a. Perform a lookup of the extracted head segment in step (2) against the
+       identifier of the immediate descendants of the module in which the search
+       is currently found at.
 
-       Immediate descendants are defined as the children of the module the
-       search is currently found at. This does not include any items from the
-       trees rooted at any one child module of such module.
+       Immediate descendants are defined as the depth 0 non-module items of the
+       tree rooted at the module the search is currently found at.
 
    3a. The result of the lookup may be any one of:
 
@@ -271,9 +274,9 @@ Following we outline the steps of the search strategy.
 
        b. A module item.
 
-       c. A product of a non-module and a module item. This can happen when
-          items fall into different kinds of namespaces, as described in the
-          Rust reference [^1].
+       c. A product of a non-module and a module item. This situation may happen
+          when items fall into different kinds of namespaces, as described in
+          the Rust reference [^1].
 
           An example are functions and modules. The former live entirely in the
           value namespace, while the latter live in the type namespace. This is
@@ -289,17 +292,20 @@ Following we outline the steps of the search strategy.
            If there are no segments left in the input path after the latest
            extracted segment in step (2), yield the non-module item.
 
-       1b. Move the search into the found module item. Repeat from step (2) with
-           the tail end of the input path after discarding the extracted head
-           segment.
+       1b. Move the search into the found module item. Repeat from step (2).
+           Discard the latest extracted head segment of the input path.
 
-       1c. If there remains some segment in the input path, proceed as in step
-           (3.3a.1b) with the found module item. Otherwise, proceed as in step
-           (3.3a.1a) with the found non-module item.
+       1c. If there remains some segment in the input path after the segment
+           extracted in step (2), proceed as in step (3.3a.1b) with the found
+           module item.
+
+           If there are no remaining segments in the input after having
+           extracted the segment in step (2), yield a two-element list
+           consisting of both the found module and non-module items.
 
        1d. If there remains some use declaration in the list of use declarations
            of the module the search is currently found at, extract the use
-           declaration.
+           declaration. Proceed to the next step.
 
            If there are no use declarations left in the list of use declarations
            of the module the search is currently found at, halt. Report failure.
@@ -309,8 +315,11 @@ Following we outline the steps of the search strategy.
            path.
 
        3d. If the result of the search started at step (3.3a.2d) succeeds in
-           finding some items, proceed to the next step. Otherwise, repeat from
-           step (3.3a.1d).
+           finding some items, proceed to the next step.
+
+           Otherwise, repeat from step (3.3a.1d) with the tail end of the use
+           declarations. Discard the use declaration that was used for the
+           search in step (3.3a.2d).
 
        4d. If the resulting collection from step (3.3a.2d) contains some item
            whose identifier matches that of the extracted segment of the input
@@ -318,7 +327,11 @@ Following we outline the steps of the search strategy.
 
            If the resulting collection from step (3.3a.2d) does not contain any
            item whose identifier matches that of the extracted segment of the
-           input path, repeat from step (3.3a.1d).
+           input path, proceed as follows.
+
+           Repeat from step (3.3a.1d) with the tail end of the list of use
+           declarations. Discard the use declaration that was used for the
+           search in step (3.3a.2d).
 
        5d. If the matched item is a module item, proceed as in step (3.3a.1b).
            Otherwise, proceed as in step (3.3a.1a).
@@ -333,68 +346,33 @@ Following we outline the steps of the search strategy.
        Follow the steps outlined there up to and including step (3.3a.3d).
 
    3b. If the identifier of some item among the collection of found items
-       matches that of the left projection of the rename product, rename this
-       item to use the identifier in the right projection of the rename product.
+       matches that of the left projection of the rename product, proceed as
+       follows.
 
-       Yield the renamed item.
+       Rename this item to use the identifier in the right projection of the
+       rename product. Yield the renamed item.
 
        If no item among the found items matches the identifier in the left
-       projection of the rename product, repeat from step (3.3a.1d).
+       projection of the rename product, proceed as follows.
+
+       Repeat from step (3.3a.1d) with the tail end of the list of use
+       declarations. Discard the latest extracted use declaration used for the
+       search in step (3.3a.2d).
 
    1c. Halt. Yield all items of the module the search is currently found at.
        This includes both non-module and module items.
 
 The search would start at the crate root and be provided the path parsed off of
-the raw token stream received as the second argument of function comparePath. It
-would yield falsehood if the search fails.
+the raw token stream received as the second argument of function comparePath. If
+the search fails, function comparePath would yield boolean false.
 
-If the search succeds, the returned collection of items would be considered in
-turn. The only currently conceivable results of the search include a singleton
-collection containing the item whose path matches that of the input tokens.
+If the search succeeds, the returned collection of items would be considered in
+turn. The result of the search could have yield either a single item or both a
+module and a non-module item. The IDs of all items must be considered in turn.
 
-The ID of that item would be compared with the ID within the CompPath term, and
-the result of that comparison would be transitively returned by the comparePath
-function.
-
-At present, this scheme does not conceive of setting up skips for module items.
-This should be possible by modifying step (3.3a.1c) to yield the product of a
-module and a non-module item if no other segments remain in the input path.
-
-That duplicate result would have to, in turn, be accounted for in prior
-recursive invocations of the search strategy. Nevertheless, the idea is feasible
-and it can be implemented as a follow-up PR once initial work is done.
-
-Let us now discuss the Haskell implementation backing the whole of the above
-scheme. Firstly, function comparePath parses the input tokens, for which we
-already have function parsePath.
-
-Once the path is known to have been successfully parsed, it is fed into the
-search algorithm, alongside the crate root as initial module. This we may
-express through monadic bind, exploiting the fact the search yields a monad.
-
-The coproduct in the search algorithm's codomain will also be the Maybe monad.
-This coproduct fits the bill for the search algorithm's requirements and avoids
-introducing monad transformers. The search function may be specified as follows.
-
-\begin{code}
-type SearchRoot = Path NameKind
-
-type TargetItem = forall k. Path k
-
-search :: TargetItem -> SearchRoot -> Maybe [NonModule]
-\end{code}
-
-With the result of the search, the comparePath function should proceed to bind
-on the resulting collection to both fetch its first element and to compute the
-equality predicate against the ID within the CompPath term.
-
-This we ought do in one go through a functorial map because we need to produce a
-lifted Bool term rather than to make any one of the fallible operations
-considered above become a point of failure for the function.
-
-Recall the only point of failure for function comparePath is when parsing the
-input token stream into a path. Failure in finding an item in the crate root
-qualifies as yielding the False value constructor.
+The IDs of each of those items would be compared with the ID within the CompPath
+term. If any one of those comparisons held, the comparison in whole would also
+hold. Otherwise, the comparison would report the paths do not match.
 
 \begin{code}
 comparePath p s = undefined
@@ -409,3 +387,7 @@ Appendix A
 ==========
 
 TODO: provide a definition for the Rust path parser.
+
+\begin{code}
+parsePath = undefined
+\end{code}
