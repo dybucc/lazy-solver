@@ -2,6 +2,16 @@
 {-# LANGUAGE GHC2024 #-}
 
 module LazySolver where
+
+import Data.Bifunctor (bimap)
+import Data.Bool      (bool)
+import Data.List      (uncons)
+import Data.Maybe     (fromMaybe)
+
+import Prelude hiding (id)
+
+split :: forall a. a -> (a, a)
+split x = (x, x)
 \end{code}
 
 On the design and implementation of the lazy solver
@@ -401,7 +411,40 @@ term. If any one of those comparisons held, the comparison in whole would also
 hold. Otherwise, the comparison would report the paths do not match.
 
 \begin{code}
-comparePath p s = undefined
+type SearchRoot = Module
+
+search :: forall k. Path k -> SearchRoot -> Maybe [PolyItem]
+search p t = undefined
+
+comparePath lhs s = parsePath s >>= go lhs
+  where
+    go :: CompPath -> Path NameKind -> Maybe Bool
+    go c p = bool (pure (doSearch c p)) (pure True) (compPath c == p)
+      where
+        doSearch :: CompPath -> Path NameKind -> Bool
+        doSearch c p = compareIDs (id c) (search p (crateModule (tree c)))
+          where
+            crateModule :: Items -> Module
+            crateModule i = Module { moduleID    = 10^6
+                                   , modulePath  = cratePath
+                                   , moduleItems = i
+                                   }
+              where
+                cratePath :: Path NameKind
+                cratePath = fromMaybe undefined (parsePath "crate")
+
+            compareIDs :: ID -> Maybe [PolyItem] -> Bool
+            compareIDs lhs l = maybe False (compareMatches lhs . mapIDs) l
+              where
+                compareMatches :: ID -> [ID] -> Bool
+                compareMatches lhs rhs = any (lhs ==) rhs
+
+                mapIDs :: [PolyItem] -> [ID]
+                mapIDs l = fmap polyID l
+                  where
+                    polyID :: PolyItem -> ID
+                    polyID (NonModuleItem i) = itemID i
+                    polyID (ModuleItem i)    = moduleID i
 \end{code}
 
 References
